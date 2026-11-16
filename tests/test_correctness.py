@@ -1,4 +1,5 @@
-"""Tests for the checkpoint code. Run from the repo folder with:  python -m pytest -q
+"""Tests for the final project code. Run from the repo folder with:  python -m pytest -q
+(or run this file directly, e.g. with the Run button in VS Code)
 
 Dijkstra correctness:
 1. A hand-built world with answers worked out by hand.
@@ -11,10 +12,17 @@ Dijkstra correctness:
    true shortest distances.
 4. Every returned route is a real path whose cost matches the reported cost.
 
+ALT correctness:
+5. ALT returns the same cost as Dijkstra on every query (and Dijkstra is
+   checked by 1 to 4), and its routes are real paths with that cost.
+6. The landmark guess h(v) is never more than the true distance to the goal
+   (admissible) and never drops by more than an edge's cost along that edge
+   (consistent). These are the two facts the correctness proof in the report uses.
+
 The other files:
-5. graph.py builds the grid correctly and the same seed gives the same grid.
-6. experiment.py writes a results CSV.
-7. plot.py turns that CSV into a PNG.
+7. graph.py builds the grid correctly and the same seed gives the same grid.
+8. experiment.py writes its three results CSVs.
+9. plot.py turns those CSVs into the report's figures.
 """
 
 import csv
@@ -31,6 +39,7 @@ sys.path.insert(0, os.path.abspath(HEELY_DIR))
 
 import experiment  # noqa: E402
 import plot  # noqa: E402
+from alt import ALT, reverse_adj  # noqa: E402
 from dijkstra import dijkstra, reconstruct, shortest_path  # noqa: E402
 from graph import graph_from_elevation, make_grid  # noqa: E402
 
@@ -121,6 +130,38 @@ def test_path_is_valid_and_cost_matches():
 
 
 # ---------------------------------------------------------------------------
+# alt.py
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("n,seed,k", [(6, 0, 2), (25, 1, 4), (60, 2, 8)])
+def test_alt_matches_dijkstra(n, seed, k):
+    g = make_grid(n, seed)
+    alt = ALT(g, k=k, seed=seed)
+    rng = random.Random(seed)
+    for _ in range(40):
+        s, t = rng.randrange(g.V), rng.randrange(g.V)
+        res = alt.query(s, t)
+        assert res.cost == shortest_path(g, s, t).cost
+        assert res.path[0] == s and res.path[-1] == t
+        assert g.path_cost(res.path) == res.cost
+        assert res.settled <= g.V                    # each node settled at most once
+
+
+def test_alt_heuristic_admissible_and_consistent():
+    g = make_grid(15, seed=5)
+    alt = ALT(g, k=4, seed=5)
+    radj = reverse_adj(g.adj)
+    for t in random.Random(5).sample(range(g.V), 5):
+        h = alt.heuristic(t)
+        true_to_t = dijkstra(radj, t)[0]             # d(v, t) for every v
+        assert h(t) == 0
+        for u in range(g.V):
+            assert 0 <= h(u) <= true_to_t[u]         # never overestimates
+            for v, w in g.adj[u]:
+                assert h(u) <= w + h(v)              # consistent on every edge
+
+
+# ---------------------------------------------------------------------------
 # graph.py
 # ---------------------------------------------------------------------------
 
@@ -142,22 +183,31 @@ def test_grid_is_built_correctly():
 # experiment.py and plot.py
 # ---------------------------------------------------------------------------
 
-def test_experiment_writes_csv(tmp_path):
-    experiment.run([5, 8], grids=1, queries=3, out=str(tmp_path), verbose=False)
+def test_experiment_writes_csvs(tmp_path):
+    experiment.run_main([5, 8], grids=1, queries=3, k=2, out=str(tmp_path), verbose=False)
+    experiment.run_k_sweep(8, [1, 2], grids=1, queries=3, out=str(tmp_path), verbose=False)
     with open(tmp_path / "queries.csv") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 2 * 1 * 3
     assert {int(r["V"]) for r in rows} == {25, 64}
     for r in rows:
-        assert float(r["time_s"]) >= 0 and int(r["settled"]) >= 1
+        assert float(r["dijkstra_time_s"]) >= 0 and float(r["alt_time_s"]) >= 0
+        assert int(r["alt_settled"]) >= 1
+    with open(tmp_path / "preprocessing.csv") as f:
+        assert len(list(csv.DictReader(f))) == 2
+    with open(tmp_path / "k_sweep.csv") as f:
+        assert len(list(csv.DictReader(f))) == 2 * 3
 
 
-def test_plot_writes_png(tmp_path):
-    experiment.run([5, 8, 10], grids=1, queries=3, out=str(tmp_path), verbose=False)
-    plot.make_plot(str(tmp_path))
-    out = tmp_path / "preliminary_plot.png"
-    assert out.exists() and out.stat().st_size > 0
-    plot.make_plot(str(tmp_path))              # running it a second time also works
+def test_plot_writes_figures(tmp_path):
+    experiment.run_main([5, 8, 10], grids=2, queries=3, k=2, out=str(tmp_path), verbose=False)
+    experiment.run_k_sweep(10, [1, 2], grids=2, queries=3, out=str(tmp_path), verbose=False)
+    plot.make_all(str(tmp_path))
+    for name in ("fig1_query_time.png", "fig2_nodes_settled.png", "fig3_preprocessing.png",
+                 "fig4_k_sweep.png", "summary.txt"):
+        out = tmp_path / name
+        assert out.exists() and out.stat().st_size > 0
+    plot.make_all(str(tmp_path))               # running it a second time also works
 
 
 # Lets you run this file directly (e.g. the Run button in VS Code) and see

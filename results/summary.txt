@@ -1,0 +1,26 @@
+MAIN COMPARISON (k = 4). Times in ms. med = median, mean = mean over all queries.
+     V  n_q  dij med  alt med  dij mean  alt mean speedup(mean) dij settled alt settled  ratio dij frac alt frac  setup s break-even q
+   100   60    0.024    0.020     0.023     0.021          1.10          54          22   2.47     0.54     0.22    0.001        282.7
+   196   60    0.044    0.025     0.043     0.032          1.36         100          33   3.07     0.51     0.17    0.001        103.2
+   400   60    0.069    0.062     0.079     0.071          1.12         176          78   2.28     0.44     0.19    0.003        351.8
+  1024   60    0.201    0.141     0.227     0.152          1.49         525         170   3.08     0.51     0.17    0.007         88.9
+  2500   60    0.500    0.193     0.556     0.318          1.75        1202         365   3.29     0.48     0.15    0.017         71.9
+  5041   60    1.256    0.362     1.213     0.523          2.32        2565         589   4.36     0.51     0.12    0.037         53.7
+ 10000   60    2.240    0.855     2.214     1.266          1.75        4365        1439   3.03     0.44     0.14    0.080         84.8
+
+ROUTES: mean pushes and mean steps per query
+   100 pushes    2.9  steps    7.5
+   196 pushes    4.0  steps    9.9
+   400 pushes    5.0  steps   14.8
+  1024 pushes    8.4  steps   22.7
+  2500 pushes   13.1  steps   37.0
+  5041 pushes   17.9  steps   50.3
+ 10000 pushes   28.9  steps   66.8
+
+LANDMARK SWEEP on V = 10000. Dijkstra median settled = 6022
+  k setup s (mean) settled med settled mean query ms med query ms mean
+  1          0.030        1966         2524        1.350         1.793
+  2          0.046        1354         2044        1.061         1.574
+  4          0.084        1128         1824        0.996         1.643
+  8          0.182         910         1719        1.286         2.184
+ 16          0.325         681          967        1.125         1.707

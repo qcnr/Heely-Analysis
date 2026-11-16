@@ -1,0 +1,313 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf}
+
+\newcommand{\dist}{\delta}
+
+\title{\textbf{Rollin' Down the Biggest Hill}\\[2pt]
+\large Finding the best Heelys route across hilly maps:\\ Dijkstra's algorithm versus ALT}
+\author{The \textsc{wheel} Ones: Conor Vahey, Felicity Chin, Oscar Yaun\\
+\small CS 351 Analysis of Algorithms, Fall 2026\\
+\small Code and data: \url{https://github.com/qcnr/Heely-Analysis}}
+\date{November 30, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Someone on Heelys (shoes with a wheel in the heel) can roll downhill for free but has to push on flat or uphill ground. We ask how to find the route between two points with the fewest pushes, and how much work two shortest-path algorithms do to find it. We model a hilly map as a directed grid graph where a downhill step costs 0 and any other step costs 1, and compare Dijkstra's algorithm with ALT, which is A* search guided by distances to a few precomputed ``landmark'' nodes. We prove both algorithms return a fewest-push route and bound their running times, then measure them on 420 random queries over maps from 100 to 10,000 nodes. Both always found routes of the same cost. ALT settled 2.3 to 4.4 times fewer nodes than Dijkstra, but each node costs it about twice as much work, so it was only 1.1 to 2.3 times faster per query, and its setup pays for itself after roughly 50 to 85 queries on the larger maps.
+\end{abstract}
+
+\section{Introduction}
+
+Heelys are sneakers with a wheel in the heel. Going downhill you lean back and roll; on flat ground or uphill you have to walk or push. So the ``best'' route across a hilly neighbourhood is not the shortest one, it is the one where you push the least. The same idea (route cost depends on elevation and on which way you travel) shows up for cyclists, skateboarders and wheelchair users, so it is a small but real version of a common routing problem.
+
+This turns out to be a shortest-path problem on a graph with direction-dependent costs, which means standard algorithms apply. The question we asked is:
+
+\begin{quote}
+\emph{On hilly grid maps, how much work does ALT (A* with landmarks) save over Dijkstra's algorithm when finding a fewest-push route, and is that saving worth ALT's setup cost?}
+\end{quote}
+
+\textbf{Preview of the answer.} Both algorithms always return a route with the same, optimal number of pushes, as the analysis predicts. Dijkstra searches about half the map on a typical query no matter how big the map is, because it spreads out in every direction from the start. ALT steers toward the goal and searches 2.3 to 4.4 times fewer nodes. But each node ALT handles costs about twice as much (it has to look up landmark distances), so the time saved per query is smaller: 1.1 to 2.3 times faster on average. ALT also needs a setup step that costs about as much as 16 full Dijkstra runs, so it is only worth it when the same map is queried many times (about 50 to 85 queries on our larger maps). Adding more landmarks keeps cutting the number of nodes searched but does not make queries faster, because the per-node cost grows with the number of landmarks.
+
+\section{Problem statement}
+
+\subsection{Model and notation}
+
+A map is a directed graph $G=(V,E)$. Our test maps are $n\times n$ grids, so $|V|=n^2$. Each node $v$ is a cell with an elevation $\mathrm{el}(v)$, and each cell has a directed edge to each of its (up to four) grid neighbours, so every edge $(u,v)$ also has a reverse edge $(v,u)$ and $|E|=4n(n-1)<4|V|$. The cost of an edge depends on the direction of travel:
+\[
+w(u,v)=\begin{cases}0 & \text{if } \mathrm{el}(v)<\mathrm{el}(u) \quad\text{(downhill: roll)}\\ 1 & \text{otherwise}\quad\text{(flat or uphill: push)}.\end{cases}
+\]
+The cost of a path is the sum of its edge costs, which is its number of pushes. We write $\dist(s,t)$ for the minimum cost of any path from $s$ to $t$ (the \emph{distance}). Because every edge has a reverse, every node can reach every other node, so every distance is finite. All costs are non-negative, which is the condition both algorithms need. We use $V$ and $E$ for $|V|$ and $|E|$ when it is clear.
+
+Distances obey the \emph{triangle inequality}: $\dist(a,c)\le\dist(a,b)+\dist(b,c)$ for any nodes $a,b,c$, since a path from $a$ to $b$ followed by a path from $b$ to $c$ is a path from $a$ to $c$. They also have the \emph{subpath property}: any part of a shortest path is itself a shortest path between its endpoints, since otherwise we could swap in a cheaper piece and make the whole path cheaper \cite[Lemma 22.1]{clrs}.
+
+\subsection{Input, output, objective}
+
+\textbf{Input:} a map $G$ with costs as above, a start $s$ and a goal $t$. \textbf{Output:} a path from $s$ to $t$. \textbf{Objective:} the path must have cost exactly $\dist(s,t)$ (fewest pushes). Among algorithms that meet this, we compare running time and the number of nodes each one \emph{settles} (finishes) before reaching $t$. ALT may also use a one-time setup per map, which we measure separately.
+
+\textbf{Change from the proposal.} The proposal asked for the route with the highest ratio of downhill steps to total steps. A ratio is not a sum of edge costs, so it is not a shortest-path problem and neither algorithm can optimise it. ``Fewest pushes'' keeps the same intent and is a sum of non-negative edge costs. We also flipped the proposal's weights (it had downhill $=1$) so that the shortest path is the route we want.
+
+\subsection{Related work}
+
+Dijkstra's algorithm \cite{dijkstra} solves single-source shortest paths with non-negative costs and is the standard baseline; with a binary heap it runs in $O((V+E)\log V)$ time, and Fibonacci heaps improve this to $O(E+V\log V)$ \cite{fredman,clrs}. A* search \cite{hart} speeds up a single start-to-goal query by adding a guess $h(v)$ of the remaining distance to the heap priority; it stays correct as long as the guess never overestimates. ALT \cite{alt} builds that guess from precomputed distances to a few landmark nodes and the triangle inequality, so it works on any graph without needing coordinates. Bast et al.\ \cite{bast} survey route planning on road networks, where ALT is one of several ``speed-up techniques'' that trade setup time and memory for faster queries. Our setting differs from road networks in two ways: costs are only 0 or 1, and they depend on direction, which matters for ALT because it needs distances both \emph{to} and \emph{from} each landmark.
+
+\section{Algorithms}
+
+\subsection{Dijkstra's algorithm}
+
+Each node $v$ keeps a current best guess $d[v]$ of $\dist(s,v)$, starting at $\infty$ except $d[s]=0$. A binary min-heap holds (distance, node) pairs. Each step pops the smallest pair and \emph{settles} that node; then it \emph{relaxes} each outgoing edge, lowering a neighbour's guess if going through the settled node is cheaper. We stop as soon as $t$ is settled and follow parent pointers back to $s$. Python's heap cannot lower a key already inside it, so instead of a ``decrease-key'' we push a new pair and skip old copies when they come out (Algorithm~\ref{alg:dij}, lines 6 and 7). This is the algorithm of CLRS Section 22.3 \cite{clrs} with that one change.
+
+\begin{algorithm}[H]
+\caption{Dijkstra with a binary heap and lazy deletion (\texttt{heely/dijkstra.py})}\label{alg:dij}
+\begin{algorithmic}[1]
+\Function{Dijkstra}{$G, s, t$}
+  \State $d[v]\gets\infty$, $\mathit{parent}[v]\gets\textsc{none}$, $\mathit{done}[v]\gets$ false for all $v$; \ $d[s]\gets 0$
+  \State $H\gets$ min-heap containing $(0,s)$
+  \While{$H$ is not empty}
+    \State $(k,u)\gets$ \Call{PopMin}{$H$}
+    \If{$\mathit{done}[u]$} \textbf{continue} \Comment{old copy, skip it}
+    \EndIf
+    \State $\mathit{done}[u]\gets$ true \Comment{$u$ is settled}
+    \If{$u=t$} \textbf{break}
+    \EndIf
+    \For{each edge $(u,x)$ with cost $w$}
+      \If{$d[u]+w<d[x]$}
+        \State $d[x]\gets d[u]+w$; \ $\mathit{parent}[x]\gets u$; \ \Call{Push}{$H,(d[x],x)$}
+      \EndIf
+    \EndFor
+  \EndWhile
+  \State \Return $d[t]$ and the path found by following $\mathit{parent}$ from $t$ back to $s$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\textbf{Correctness.} We show that when a node $u$ is settled, $d[u]=\dist(s,u)$ (CLRS Theorem 22.6 \cite{clrs}).
+\begin{itemize}
+\item $d[u]$ is never too small: every value it takes is the cost of a real path from $s$ to $u$ built by relaxations, and no path costs less than $\dist(s,u)$.
+\item The old copies do not cause trouble: whenever $d[x]$ is lowered a new pair with the new value is pushed, so the smallest pair for an unsettled node always carries its current guess, and the first copy of a node to come out has the smallest guess among all unsettled nodes.
+\item Suppose some node is settled with a guess that is too big, and let $u$ be the first. Take a shortest path $P$ from $s$ to $u$. When $u$ is popped, $s$ is settled and $u$ is not, so there is a first unsettled node $y$ on $P$, right after a settled node $x$. Since $x$ was settled correctly and the edge $(x,y)$ was relaxed then, $d[y]\le\dist(s,x)+w(x,y)=\dist(s,y)$ by the subpath property, so $d[y]=\dist(s,y)$. Costs are non-negative and $y$ comes no later than $u$ on $P$, so $d[y]=\dist(s,y)\le\dist(s,u)<d[u]$. Then $y$ has a smaller guess than $u$ and should have been popped first, which is a contradiction.
+\end{itemize}
+So $d[t]=\dist(s,t)$ when we stop. For the route: when $\mathit{parent}[x]$ is set to $u$, $u$ is already settled and $d[x]=d[u]+w(u,x)$, and once $x$ is settled neither value changes again. Walking back from $t$ visits nodes settled strictly earlier each step, so the walk cannot loop and ends at $s$, and the costs along it add up to $d[t]-d[s]=\dist(s,t)$.
+
+\textbf{Running time and space.} Each node is settled at most once and its edges are relaxed only then, so there are at most $E$ relaxations. Each relaxation pushes at most one pair, so the heap sees at most $E+1$ pushes and $E+1$ pops, each costing $O(\log E)=O(\log V)$ since $E\le V^2$. Setting up the arrays is $O(V)$. In total $O((V+E)\log V)$ time \cite{clrs}. Space is $O(V)$ for the arrays, $O(V+E)$ for the graph, and $O(E)$ for the heap. On our grids $E<4V$, so this is $O(V\log V)=O(n^2\log n)$.
+
+Stopping at $t$ does not change the worst case, but it means only nodes with $\dist(s,v)\le\dist(s,t)$ are settled. For a random start and goal that is a constant fraction of the map on average, so we expect Dijkstra to settle about $cV$ nodes per query for some constant $c$, and the experiments measure that constant.
+
+\subsection{ALT: A* with landmarks and the triangle inequality}
+
+ALT \cite{alt} answers the same query as Dijkstra but uses a guess $h_t(v)$ of the remaining distance $\dist(v,t)$ to steer toward the goal. It has two parts.
+
+\textbf{Setup (once per map).} Choose $k$ landmark nodes $L_1,\dots,L_k$. For each landmark, run Dijkstra forwards from $L_i$ to get $\dist(L_i,v)$ for every $v$, and run Dijkstra from $L_i$ on the \emph{reversed} graph (every edge flipped, same cost) to get $\dist(v,L_i)$ for every $v$. We need both directions because our costs depend on direction: rolling down a hill is not the same as climbing it. Landmarks are chosen with the ``farthest'' rule from \cite{alt}: start from a random node, take the node farthest from it as the first landmark, and then repeatedly add the node whose distance to its nearest landmark is largest. Any choice of landmarks gives correct answers; the choice only affects speed.
+
+\textbf{Query.} For a goal $t$, define
+\[
+h_t(v)=\max\Big(0,\ \max_{1\le i\le k}\ \max\big(\ \dist(v,L_i)-\dist(t,L_i),\ \ \dist(L_i,t)-\dist(L_i,v)\ \big)\Big).
+\]
+Then run Algorithm~\ref{alg:dij} with one change: the heap is ordered by $d[v]+h_t(v)$ instead of $d[v]$ (Algorithm~\ref{alg:alt}). Intuitively, a node that the landmarks say is far from the goal gets a large $h_t$ and is pushed back in the queue, so the search spends its effort on nodes that look like they are on the way.
+
+\begin{algorithm}[H]
+\caption{ALT query (\texttt{heely/alt.py}); setup has already filled the landmark distance tables}\label{alg:alt}
+\begin{algorithmic}[1]
+\Function{ALT-Query}{$G, s, t$}
+  \State same initialisation as Algorithm~\ref{alg:dij}, but $H\gets$ min-heap containing $(h_t(s),s)$
+  \While{$H$ is not empty}
+    \State $(k,u)\gets$ \Call{PopMin}{$H$}; \ skip $u$ if already settled; \ settle $u$; \ \textbf{break} if $u=t$
+    \For{each edge $(u,x)$ with cost $w$}
+      \If{$d[u]+w<d[x]$}
+        \State $d[x]\gets d[u]+w$; \ $\mathit{parent}[x]\gets u$; \ \Call{Push}{$H,(d[x]+h_t(x),\,x)$} \Comment{only change}
+      \EndIf
+    \EndFor
+  \EndWhile
+  \State \Return $d[t]$ and the path from the parent pointers
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\textbf{The guess never overestimates.} For any nodes $v,t$ and landmark $L$, the triangle inequality gives $\dist(v,L)\le\dist(v,t)+\dist(t,L)$, so $\dist(v,L)-\dist(t,L)\le\dist(v,t)$; and $\dist(L,t)\le\dist(L,v)+\dist(v,t)$, so $\dist(L,t)-\dist(L,v)\le\dist(v,t)$. Every term in the maximum, and $0$, is at most $\dist(v,t)$, so $0\le h_t(v)\le\dist(v,t)$. At $v=t$ every term is $0$, so $h_t(t)=0$.
+
+\textbf{The guess is consistent.} For every edge $(u,v)$ we have $h_t(u)\le w(u,v)+h_t(v)$: the guess can drop by at most the cost of the edge. If $h_t(u)=0$ this holds because the right side is non-negative. Otherwise $h_t(u)$ equals one of the landmark terms for some $L$. If it is $\dist(u,L)-\dist(t,L)$: the edge $(u,v)$ followed by a shortest path from $v$ to $L$ is a path from $u$ to $L$, so $\dist(u,L)\le w(u,v)+\dist(v,L)$, which gives $h_t(u)\le w(u,v)+\dist(v,L)-\dist(t,L)\le w(u,v)+h_t(v)$. If it is $\dist(L,t)-\dist(L,u)$: a shortest path from $L$ to $u$ followed by the edge is a path from $L$ to $v$, so $\dist(L,v)\le\dist(L,u)+w(u,v)$, which gives $h_t(u)\le\dist(L,t)-\dist(L,v)+w(u,v)\le h_t(v)+w(u,v)$.
+
+\textbf{Correctness.} Define new edge costs $w'(u,v)=w(u,v)-h_t(u)+h_t(v)$. By consistency, $w'(u,v)\ge 0$. Along any path from $s$ to $t$ the $h_t$ terms cancel in pairs, so its new cost is its old cost minus $h_t(s)$ plus $h_t(t)=0$. Every path from $s$ to $t$ is shifted by the same constant, so a path is shortest under $w'$ exactly when it is shortest under $w$. Running Dijkstra with costs $w'$ keeps guesses $d'[v]=d[v]-h_t(s)+h_t(v)$, so ordering the heap by $d'$ is the same as ordering it by $d[v]+h_t(v)$. That is exactly what Algorithm~\ref{alg:alt} does. So ALT \emph{is} Dijkstra on the non-negative costs $w'$, and the Dijkstra correctness argument above applies: $t$ is settled with the correct distance, each node is settled at most once, and the parent path is a fewest-push route.
+
+\textbf{Why it should settle fewer nodes.} By the same equivalence, ALT settles a node $v$ before $t$ only if $\dist(s,v)+h_t(v)\le\dist(s,t)$. Since $h_t(v)\ge 0$, any such node also has $\dist(s,v)\le\dist(s,t)$, which is Dijkstra's condition. So, apart from ties at distance exactly $\dist(s,t)$, ALT settles a subset of the nodes Dijkstra settles, and the better the guess, the smaller that subset.
+
+\textbf{Running time and space.} Setup runs Dijkstra (to completion, no early stop) $k+1$ times for landmark selection and $2k$ times for the distance tables, so $O(k(V+E)\log V)$ time and $O(kV)$ extra space for the $2k$ tables. A query is Algorithm~\ref{alg:dij} plus one evaluation of $h_t$ per push, and each evaluation looks up $2k$ table entries, so a query takes $O(kE+(V+E)\log V)$ time, which for fixed $k$ is the same $O((V+E)\log V)$ worst case as Dijkstra. On grids both are $O(V\log V)$ per query, and setup is $O(kV\log V)$. So in the worst case ALT is no faster; any gain has to come from settling fewer nodes, and it has to beat the extra $O(k)$ cost per push.
+
+\section{Implementation}
+
+Everything is written in Python 3. The algorithms use only the standard library: \texttt{heapq} for the binary heap \cite{heapq}, plus \texttt{random}, \texttt{csv} and \texttt{time}. We wrote Dijkstra, ALT, landmark selection, the map generator and the experiments ourselves; nothing algorithmic is imported. Plots use \texttt{matplotlib} and tests use \texttt{pytest}. Our Dijkstra started from the version in our course homework and was modified to stop at the goal and to count settled nodes and relaxations.
+
+\textbf{Files.} \texttt{graph.py} generates maps; \texttt{dijkstra.py} is Algorithm~\ref{alg:dij}; \texttt{alt.py} has landmark selection, setup and Algorithm~\ref{alg:alt}; \texttt{experiment.py} runs every experiment and writes CSV files; \texttt{plot.py} and \texttt{visualize.py} make every figure in this report from those CSVs; \texttt{tests/test\_correctness.py} holds the tests.
+
+\textbf{Data structures.} A map is an adjacency list: for each node index $r\cdot n+c$, a list of (neighbour, cost) pairs. Distances, parents and the settled flags are Python lists of length $V$. The heap holds (key, node) tuples for Dijkstra and (key, distance, node) tuples for ALT, so ties on the key are broken by the smaller distance. ALT stores its $2k$ landmark tables as lists of length $V$, and the guess $h_t(v)$ is a loop over the $k$ landmarks that takes the largest of the $2k$ differences.
+
+\textbf{Testing correctness.} The test suite (17 tests, about one second) checks:
+\begin{itemize}
+\item \emph{Known answers:} a hand-built $3\times3$ hill whose answers we worked out on paper (peak to any corner is 0 pushes, corner to peak is 2).
+\item \emph{Brute force:} on five tiny grids ($2\times2$ to $4\times4$), for all 690 start/goal pairs, Dijkstra's cost equals the cheapest of every possible simple path, found by trying them all.
+\item \emph{Direct optimality check:} on grids up to $60\times60$, where brute force is too slow, the full Dijkstra distances satisfy $d[s]=0$, $d[v]\le d[u]+w(u,v)$ on every edge, and every node's distance is reached by a real edge from its parent. Distances that pass all three are exactly the shortest distances, so no second algorithm is needed.
+\item \emph{Valid routes:} every returned route starts at $s$, ends at $t$, uses only real edges, repeats no node, and its pushes add up to the reported cost.
+\item \emph{ALT:} on 120 queries over three grids with $k=2,4,8$, ALT's cost equals Dijkstra's and its routes are valid; and on a $15\times15$ grid, $0\le h_t(v)\le\dist(v,t)$ at every node and $h_t(u)\le w(u,v)+h_t(v)$ on every edge, which are the two facts the ALT proof uses.
+\item \emph{The other files:} the map generator builds the right number of nodes and edges with the right costs and is reproducible from its seed; the experiment and plot code produce their files.
+\end{itemize}
+In addition, the experiment itself stops with an error if ALT and Dijkstra ever disagree on a query's cost; across all 420 main queries and 300 landmark-sweep queries they never did.
+
+\textbf{AI assistance.} We used Claude, an AI assistant made by Anthropic, substantially in this project. It wrote first versions of most of the code (the map generator, the ALT implementation, the experiment and plotting scripts, and the tests) and drafted large parts of this report and the checkpoint documents. We directed what to build, ran and checked the code ourselves, edited the code and its comments, checked the proofs against the course material and CLRS, and decided what went into the report. [\emph{Team: adjust this paragraph so it matches exactly how you used AI.}]
+
+\section{Experimental setup}
+
+\textbf{Inputs.} All maps come from our generator in \texttt{graph.py}. The elevation of each cell is a sum of smooth random hills (and a few valleys) placed at random, so the terrain has realistic long slopes rather than random noise. The main experiment uses seven grid sizes, $n=10,14,20,32,50,71,100$, giving $V$ from 100 to 10,000 nodes, which spans two orders of magnitude. For each size we generate 3 maps (seeds $1000n$, $1000n+1$, $1000n+2$) and on each map run the same 20 random start/goal pairs (start $\neq$ goal, drawn from a generator seeded with 0) through both algorithms. That is 60 queries per size and 420 in total. ALT uses $k=4$ landmarks. A second experiment, the landmark sweep, takes the three 10,000-node maps and 20 new random queries per map and runs ALT with $k=1,2,4,8,16$ (300 queries). Every input can be regenerated exactly from these seeds by running \texttt{experiment.py}.
+
+\textbf{Machine.} All timings were taken on a Linux machine with an Intel Xeon processor at 2.30 GHz (2 cores) and 8 GB of memory, running Python 3.13 on a single thread. [\emph{Team: if you rerun the experiment on your own computer, update this line; the timings will change but the node counts will not.}]
+
+\textbf{What we measured.} For each query we record the wall-clock time of the query alone, using Python's \texttt{time.perf\_counter} and not counting map generation or ALT setup, the number of nodes settled, the number of edge relaxations, and the route's cost and length. For each map we also record ALT's setup time. Node counts are exact and do not depend on the machine, so they are the cleanest measure of how much searching each algorithm does; times show whether that translates into real speed.
+
+\textbf{Repetitions and variance.} Each size has 60 queries over 3 different maps. Query cost depends a lot on where the start and goal fall relative to the hills, so the results are spread out and skewed. In every plot the line is the median and the shaded band is the middle half of the queries (25th to 75th percentile). Tables give means, since those are what an average user would experience over many queries. Each query was timed once; at the smallest sizes a single query takes about 20 microseconds, so those times are noisy.
+
+\section{Results}
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{../results/fig1_query_time.png}
+\caption{Time per query against map size $V$, both axes log scale. Lines are medians over 60 queries per size, bands are the 25th to 75th percentiles. The dashed line is the predicted $V\log V$ growth, scaled to pass through Dijkstra's largest point.}
+\label{fig:time}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{../results/fig2_nodes_settled.png}
+\caption{Nodes settled per query against map size $V$, log scale. Lines are medians, bands are the 25th to 75th percentiles. The dotted line is $V$ itself, the most any query could settle.}
+\label{fig:settled}
+\end{minipage}
+\end{figure}
+
+\textbf{Query time} (Figure~\ref{fig:time}, Table~\ref{tab:main}). Dijkstra's median time grows from 0.024 ms at 100 nodes to 2.24 ms at 10,000 nodes. A straight-line fit on the log-log plot gives a slope of 1.01, so its time grows almost exactly in proportion to $V$. ALT is faster at every size, and the gap widens with size: on average 1.1 times faster at 100 nodes and between 1.5 and 2.3 times faster from 1,000 nodes up. ALT's own times are more spread out than Dijkstra's (wider band), and on small maps ALT was slower than Dijkstra on as many as 24 of the 60 queries.
+
+\textbf{Search effort} (Figure~\ref{fig:settled}). Dijkstra settles between 44\% and 54\% of all nodes on an average query, at every size; the line runs parallel to $V$. ALT settles 12\% to 22\% of the nodes, which is 2.3 to 4.4 times fewer than Dijkstra (Table~\ref{tab:main}). Figure~\ref{fig:search} shows why on one query: Dijkstra spreads out over almost the whole map before it reaches the far corner, while ALT stays mostly within the band of the map that leads toward the goal. Both found the same 28-push route.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabular}{rrrrrrrrr}
+\toprule
+& \multicolumn{3}{c}{mean time per query (ms)} & \multicolumn{3}{c}{mean nodes settled} & ALT setup & break-even \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+$V$ & Dijkstra & ALT & speedup & Dijkstra & ALT & ratio & (s) & (queries) \\
+\midrule
+100    & 0.023 & 0.021 & 1.10 & 54   & 22   & 2.47 & 0.001 & 283 \\
+196    & 0.043 & 0.032 & 1.36 & 100  & 33   & 3.07 & 0.001 & 103 \\
+400    & 0.079 & 0.071 & 1.12 & 176  & 78   & 2.28 & 0.003 & 352 \\
+1,024  & 0.227 & 0.152 & 1.49 & 525  & 170  & 3.08 & 0.007 & 89 \\
+2,500  & 0.556 & 0.318 & 1.75 & 1,202 & 365 & 3.29 & 0.017 & 72 \\
+5,041  & 1.213 & 0.523 & 2.32 & 2,565 & 589 & 4.36 & 0.037 & 54 \\
+10,000 & 2.214 & 1.266 & 1.75 & 4,365 & 1,439 & 3.03 & 0.080 & 85 \\
+\bottomrule
+\end{tabular}
+\caption{Main comparison, $k=4$ landmarks, 60 queries per size. ``Speedup'' and ``ratio'' are Dijkstra divided by ALT. ``Break-even'' is ALT's setup time divided by the time it saves per query: the number of queries on one map after which ALT has paid for its setup. Full output in \texttt{results/summary.txt}.}
+\label{tab:main}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.82\textwidth]{../results/fig5_search_area.png}
+\caption{One query from the bottom-left to the top-right corner of a $60\times60$ map. Dots are the nodes each algorithm settled, the line is its route. Dijkstra settles 3,567 of 3,600 nodes; ALT settles 1,171. Both routes cost 28 pushes.}
+\label{fig:search}
+\end{figure}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.55\textwidth]{../results/fig3_preprocessing.png}
+\caption{ALT setup time per map ($k=4$) against $V$, log scale. Line: median over 3 maps; band: 25th to 75th percentile. Dashed: predicted $V\log V$ growth.}
+\label{fig:pre}
+\end{figure}
+
+\textbf{Setup cost} (Figure~\ref{fig:pre}). ALT's setup grows from about 1 ms at 100 nodes to 80 ms at 10,000 nodes, with a log-log slope of 1.05, again close to proportional to $V$. At 10,000 nodes that is about 36 times the cost of one Dijkstra query. A full Dijkstra run (no early stop) takes about 4.9 ms there, so setup costs about 16 full runs, close to the $k+1+2k=13$ runs it performs plus building the reversed graph. Dividing the setup time by the time saved per query (Table~\ref{tab:main}) shows that ALT pays for itself after 54 to 89 queries on maps of 1,000 nodes or more, and after hundreds of queries on the smallest maps, where it saves almost nothing.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{../results/fig4_k_sweep.png}
+\caption{Landmark sweep on the three 10,000-node maps, 20 queries each. Left: nodes settled per query (ALT median and quartiles; the blue line is Dijkstra's median on the same queries). Right: ALT query time and setup time, log scale.}
+\label{fig:k}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabular}{rrrrr}
+\toprule
+$k$ & setup (s) & median nodes settled & median query time (ms) & mean query time (ms) \\
+\midrule
+1  & 0.030 & 1,966 & 1.35 & 1.79 \\
+2  & 0.046 & 1,354 & 1.06 & 1.57 \\
+4  & 0.084 & 1,128 & 1.00 & 1.64 \\
+8  & 0.182 &   910 & 1.29 & 2.18 \\
+16 & 0.325 &   681 & 1.13 & 1.71 \\
+\bottomrule
+\end{tabular}
+\caption{Landmark sweep, $V=10{,}000$, 60 queries per $k$. Dijkstra's median on the same queries is 6,022 nodes settled.}
+\label{tab:k}
+\end{table}
+
+\textbf{Number of landmarks} (Figure~\ref{fig:k}, Table~\ref{tab:k}). More landmarks always means fewer nodes settled: the median drops from 1,966 with one landmark to 681 with sixteen, against 6,022 for Dijkstra. Setup time grows in proportion to $k$, as predicted. But query time barely moves: it stays between about 1.0 and 1.35 ms (median) for every $k$, with the best value around $k=4$.
+
+\section{Discussion}
+
+\textbf{Where the data agrees with the analysis.} Both algorithms returned routes of the same cost on every one of the 720 queries we ran, as the correctness arguments say they must. ALT never settled more nodes than Dijkstra on any of those 720 queries, as the subset argument in Section 3.2 predicts. Setup time grows with $k$ and with $V$ the way the $O(k(V+E)\log V)$ bound says, and its size matches the 13 Dijkstra runs it performs. Dijkstra settling a constant fraction (about half) of the map is what you would expect for a random start and goal: on average the goal is somewhere in the middle of the distance ordering from the start.
+
+\textbf{Where it does not, and why.} The bounds predict $V\log V$ growth, but our measured times grow almost exactly in proportion to $V$ (slope 1.01, where $V\log V$ would give about 1.12 over this range). Time per settled node stays almost the same at every size, about 0.5 microseconds for Dijkstra. Two things hide the log factor. First, Python's \texttt{heapq} is written in C, while the rest of the loop runs in the much slower Python interpreter, so the $\log V$ cost of a heap operation is small next to the fixed cost of handling each node and edge in Python. Second, the heap never gets very large ($\log_2$ of 10,000 is about 13), so the difference between $\log 100$ and $\log 10{,}000$ is only a factor of 2. The bound is still correct; it is an upper bound, and over two orders of magnitude the constant factors dominate. At the smallest sizes times also sit above the prediction line (Figure~\ref{fig:time}), because fixed per-query costs (function calls, allocating the arrays, building the result) matter more when the search itself only takes microseconds.
+
+The bigger gap is between ALT's node savings and its time savings: 3 to 4 times fewer nodes, but only 1.5 to 2.3 times faster. Measured per settled node, ALT costs about 1.0 microsecond against Dijkstra's 0.5, twice as much. That matches the analysis: every push in ALT evaluates $h_t$, which is a Python loop over $k=4$ landmarks with 8 table lookups, and its heap entries are larger. The landmark sweep shows the same trade-off from another angle: going from 4 to 16 landmarks cuts nodes settled by 40\%, but each node now costs four times as much guess-work, so queries do not get faster. On small maps, where Dijkstra only settles a few dozen nodes, there is little to save, and the extra cost per node and the timing noise make ALT slower on up to 40\% of queries.
+
+ALT also saves less here than it does on road networks \cite{alt,bast}. We think the cost model is the reason. With 0 or 1 costs, routes are cheap (about 29 pushes on average across a 10,000-node map) while being long (about 67 steps), and many different nodes share the same distance. Long downhill runs cost nothing, so large areas of the map are at exactly the same distance from the start, and many nodes tie with the goal on $d[v]+h_t(v)$. ALT may settle any of those tied nodes before it reaches the goal. The landmark guesses are also whole numbers with a small range, so they cannot tell apart many of the candidate nodes. Figure~\ref{fig:search} shows this: the nodes ALT settles form a wide band rather than a narrow corridor.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item All maps are synthetic grids with smooth random hills. Real street networks are not grids, have one-way streets and varied segment lengths, and their hills follow real terrain.
+\item We did not get to the real-world part of the proposal (routes exported from CoMaps \cite{comaps} as GPX files with elevation). As the proposal planned, it is left for future work.
+\item Times are from one machine, in Python, with each query timed once. The node counts do not have this problem, and they tell the same story.
+\item Because costs are only 0 or 1, there is a simpler special-purpose method, ``0-1 BFS'', which uses a double-ended queue instead of a heap and runs in $O(V+E)$ time. It would beat both algorithms here. We kept the comparison on Dijkstra and ALT because they work unchanged for real-valued costs, such as charging pushes by distance, which a real map would need.
+\item The ``fewest pushes'' objective ignores route length, so a route may take a long free detour around a hill rather than push over it.
+\end{itemize}
+
+\textbf{With another month} we would (1) build maps from real street and elevation data and charge each push by its real length, which makes costs real-valued; (2) add a tiny cost per step so that among routes with the same pushes the shorter one wins, and check how that changes ALT's savings, since it would break many of the ties described above; (3) try a better landmark choice (for example placing landmarks on the edge of the map) and a bidirectional search; and (4) run the experiment on larger maps and with repeated timings per query to reduce noise.
+
+\section{Conclusion}
+
+On hilly grid maps with fewest-push costs, ALT does what the theory says: it always finds the same optimal route as Dijkstra while settling 2.3 to 4.4 times fewer nodes. But the saving in time is smaller, 1.1 to 2.3 times per query, because each node ALT handles costs about twice as much, and adding landmarks trades fewer nodes for more work per node without making queries faster. Its setup costs about as much as 16 full Dijkstra runs, so ALT is worth using only when the same map will answer more than roughly 50 to 85 queries. For a single query, plain Dijkstra is the better choice.
+
+\section*{Contributions}
+
+[\emph{Team: each person should edit their own paragraph so it is specific and matches the GitHub history. The paragraphs below are a starting point based on the checkpoint.}]
+
+\textbf{Conor Vahey.} Wrote the first version of Dijkstra from our homework code and set up the measurement code and the first plot for the checkpoint. Refined the checkpoint progress report, organized and uploaded the repository to GitHub, and [\emph{final-stage work: e.g.\ ran the final experiments, wrote Sections X and Y}].
+
+\textbf{Felicity Chin.} Helped draft the checkpoint and refined the analysis draft, including the Dijkstra correctness and running-time argument. [\emph{Final-stage work: e.g.\ ALT analysis in Section 3.2, Discussion}].
+
+\textbf{Oscar Yaun.} Reviewed and commented the code, debugged it, and split it into separate files for the repository. [\emph{Final-stage work: e.g.\ ALT implementation and tests, landmark sweep}].
+
+\begin{thebibliography}{9}
+\bibitem{bast} Bast, H., Delling, D., Goldberg, A., M\"uller-Hannemann, M., Pajor, T., Sanders, P., Wagner, D., \& Werneck, R. F. (2016). Route planning in transportation networks. In \emph{Algorithm Engineering: Selected Results and Surveys}, Lecture Notes in Computer Science 9220, 19--80. Springer.
+\bibitem{comaps} CoMaps. CoMaps API and Deep Links Test Page. \url{https://comaps.at/api}. Retrieved October 25, 2026.
+\bibitem{clrs} Cormen, T. H., Leiserson, C. E., Rivest, R. L., \& Stein, C. (2022). \emph{Introduction to Algorithms} (4th ed.). MIT Press. Chapter 22.
+\bibitem{dijkstra} Dijkstra, E. W. (1959). A note on two problems in connexion with graphs. \emph{Numerische Mathematik}, 1, 269--271.
+\bibitem{fredman} Fredman, M. L., \& Tarjan, R. E. (1987). Fibonacci heaps and their uses in improved network optimization algorithms. \emph{Journal of the ACM}, 34(3), 596--615.
+\bibitem{alt} Goldberg, A. V., \& Harrelson, C. (2005). Computing the shortest path: A* search meets graph theory. In \emph{Proceedings of the 16th Annual ACM-SIAM Symposium on Discrete Algorithms}, 156--165.
+\bibitem{hart} Hart, P. E., Nilsson, N. J., \& Raphael, B. (1968). A formal basis for the heuristic determination of minimum cost paths. \emph{IEEE Transactions on Systems Science and Cybernetics}, 4(2), 100--107.
+\bibitem{heapq} Python Software Foundation. \texttt{heapq}: Heap queue algorithm. \url{https://docs.python.org/3/library/heapq.html}.
+\end{thebibliography}
+
+\end{document}

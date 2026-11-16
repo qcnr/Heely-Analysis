@@ -15,7 +15,7 @@ class QueryResult:
     settled: int
     relaxed: int
 
-#modified version of dijkstra from out last homework folder
+#modified version of dijkstra from our last homework folder
 def dijkstra(adj: list[list[tuple[int, int]]], s: int, t: int | None = None):
     n = len(adj)
     dist = [INF] * n
