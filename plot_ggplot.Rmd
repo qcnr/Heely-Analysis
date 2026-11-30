@@ -1,0 +1,213 @@
+---
+title: "Heely graphs"
+author: "Conor, Felicity, Oscar"
+output: html_document
+---
+
+```{r setup, include = FALSE}
+#run from repo folder
+knitr::opts_knit$set(root.dir = "..")
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 6.4, fig.height = 4)
+```
+
+## Loading the data and helper functions
+
+```{r load}
+library(ggplot2)
+
+blue <- "#2a78d6"     #Dijkstra
+orange <- "#eb6834"   #ALT
+algo_colors <- c("Dijkstra" = blue, "ALT (k = 4)" = orange)
+
+queries <- read.csv("results/queries.csv")
+prep <- read.csv("results/preprocessing.csv")
+ksweep <- read.csv("results/k_sweep.csv")
+area <- read.csv("results/search_area.csv")
+
+#median and quartiles of one column for each value of a group column
+summarize_by <- function(data, column, group) {
+  groups <- sort(unique(data[[group]]))
+  q <- sapply(groups, function(g) quantile(data[[column]][data[[group]] == g], c(0.25, 0.5, 0.75)))
+  data.frame(x = groups, q1 = q[1, ], med = q[2, ], q3 = q[3, ])
+}
+
+#both algorithms in one table, with an "algo" column
+two_algos <- function(dij_col, alt_col) {
+  d <- summarize_by(queries, dij_col, "V")
+  a <- summarize_by(queries, alt_col, "V")
+  d$algo <- "Dijkstra"
+  a$algo <- "ALT (k = 4)"
+  both <- rbind(d, a)
+  both$algo <- factor(both$algo, levels = c("Dijkstra", "ALT (k = 4)"))
+  both
+}
+
+vlogv <- function(V, y_last) {
+  ref <- V * log(V)
+  data.frame(x = V, y = ref * y_last / ref[length(ref)])
+}
+```
+
+## Figure 1: query time vs map size
+
+```{r fig1}
+time_df <- two_algos("dijkstra_time_s", "alt_time_s")
+dij_time <- time_df[time_df$algo == "Dijkstra", ]
+ref1 <- vlogv(dij_time$x, dij_time$med[nrow(dij_time)])
+
+fig1 <- ggplot(time_df, aes(x = x, y = med, color = algo)) +
+  geom_ribbon(aes(ymin = q1, ymax = q3, fill = algo), alpha = 0.15, color = NA) +
+  geom_line() +
+  geom_point() +
+  geom_line(data = ref1, aes(x = x, y = y), inherit.aes = FALSE,
+            linetype = "dashed", color = "grey50") +
+  scale_x_log10() +
+  scale_y_log10() +
+  scale_color_manual(values = algo_colors) +
+  scale_fill_manual(values = algo_colors) +
+  labs(title = "Query time vs map size",
+       subtitle = "Dashed line: V log V prediction",
+       x = "nodes V (log scale)", y = "time per query, seconds (log scale)",
+       color = NULL, fill = NULL) +
+  theme_minimal()
+fig1
+ggsave("results/gg_fig1_query_time.png", fig1, width = 6.4, height = 4, dpi = 200, bg = "white")
+```
+
+## Figure 2: nodes settled vs map size
+
+
+```{r fig2}
+settled_df <- two_algos("dijkstra_settled", "alt_settled")
+all_nodes <- data.frame(x = unique(settled_df$x), y = unique(settled_df$x))
+
+fig2 <- ggplot(settled_df, aes(x = x, y = med, color = algo)) +
+  geom_ribbon(aes(ymin = q1, ymax = q3, fill = algo), alpha = 0.15, color = NA) +
+  geom_line() +
+  geom_point() +
+  geom_line(data = all_nodes, aes(x = x, y = y), inherit.aes = FALSE,
+            linetype = "dotted", color = "grey50") +
+  scale_x_log10() +
+  scale_y_log10() +
+  scale_color_manual(values = algo_colors) +
+  scale_fill_manual(values = algo_colors) +
+  labs(title = "Search effort vs map size",
+       subtitle = "Dotted line: all V nodes",
+       x = "nodes V (log scale)", y = "nodes settled per query (log scale)",
+       color = NULL, fill = NULL) +
+  theme_minimal()
+fig2
+ggsave("results/gg_fig2_nodes_settled.png", fig2, width = 6.4, height = 4, dpi = 200, bg = "white")
+```
+
+## Figure 3: ALT setup time vs map size
+
+```{r fig3}
+prep_df <- summarize_by(prep, "alt_preprocess_s", "V")
+ref3 <- vlogv(prep_df$x, prep_df$med[nrow(prep_df)])
+
+fig3 <- ggplot(prep_df, aes(x = x, y = med)) +
+  geom_ribbon(aes(ymin = q1, ymax = q3), fill = orange, alpha = 0.15) +
+  geom_line(color = orange) +
+  geom_point(color = orange) +
+  geom_line(data = ref3, aes(x = x, y = y), linetype = "dashed", color = "grey50") +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(title = "ALT setup time vs map size (k = 4)",
+       subtitle = "Dashed line: V log V prediction",
+       x = "nodes V (log scale)", y = "setup time per map, seconds (log scale)") +
+  theme_minimal()
+fig3
+ggsave("results/gg_fig3_preprocessing.png", fig3, width = 6.4, height = 4, dpi = 200, bg = "white")
+```
+
+## Figure 4: effect of the number of landmarks
+
+```{r fig4a}
+k_nodes <- summarize_by(ksweep, "alt_settled", "k")
+dij_median <- median(ksweep$dijkstra_settled)
+
+fig4a <- ggplot(k_nodes, aes(x = x, y = med)) +
+  geom_ribbon(aes(ymin = q1, ymax = q3), fill = orange, alpha = 0.15) +
+  geom_line(color = orange) +
+  geom_point(color = orange) +
+  geom_hline(yintercept = dij_median, color = blue) +
+  annotate("text", x = 4, y = dij_median, label = "Dijkstra (median)",
+           vjust = 1.5, color = blue) +
+  scale_x_log10(breaks = c(1, 2, 4, 8, 16)) +
+  expand_limits(y = 0) +
+  labs(title = "Search effort vs number of landmarks (10,000-node maps)",
+       x = "landmarks k (log scale)", y = "nodes settled per query") +
+  theme_minimal()
+fig4a
+ggsave("results/gg_fig4a_k_nodes.png", fig4a, width = 6.4, height = 4, dpi = 200, bg = "white")
+```
+
+```{r fig4b}
+k_time <- summarize_by(ksweep, "alt_time_s", "k")
+k_time$what <- "ALT query time"
+one_setup_per_map <- ksweep[!duplicated(ksweep[, c("grid_seed", "k")]), ]
+k_setup <- summarize_by(one_setup_per_map, "alt_preprocess_s", "k")
+k_setup$what <- "ALT setup time (per map)"
+k_both <- rbind(k_time, k_setup)
+
+fig4b <- ggplot(k_both, aes(x = x, y = med, color = what)) +
+  geom_ribbon(aes(ymin = q1, ymax = q3, fill = what), alpha = 0.15, color = NA) +
+  geom_line() +
+  geom_point() +
+  scale_x_log10(breaks = c(1, 2, 4, 8, 16)) +
+  scale_y_log10() +
+  scale_color_manual(values = c(orange, "grey40")) +
+  scale_fill_manual(values = c(orange, "grey40")) +
+  labs(title = "Query and setup time vs number of landmarks",
+       x = "landmarks k (log scale)", y = "seconds (log scale)",
+       color = NULL, fill = NULL) +
+  theme_minimal()
+fig4b
+ggsave("results/gg_fig4b_k_time.png", fig4b, width = 6.4, height = 4, dpi = 200, bg = "white")
+```
+
+## Figure 5: one query drawn on the map
+
+```{r fig5, fig.width = 9.6, fig.height = 5}
+# Stack the map twice (once per algorithm) so facet_wrap can draw them side by side
+dij <- area
+dij$algo <- "Dijkstra"
+dij$settled <- area$dijkstra_settled
+dij$path_step <- area$dijkstra_path_step
+alt <- area
+alt$algo <- "ALT (k = 4)"
+alt$settled <- area$alt_settled
+alt$path_step <- area$alt_path_step
+both <- rbind(dij, alt)
+both$algo <- factor(both$algo, levels = c("Dijkstra", "ALT (k = 4)"))
+
+settled_cells <- both[both$settled == 1, ]
+path_cells <- both[!is.na(both$path_step), ]
+path_cells <- path_cells[order(path_cells$algo, path_cells$path_step), ]
+landmark_cells <- both[both$landmark == 1 & both$algo == "ALT (k = 4)", ]
+ends <- both[both$start == 1 | both$goal == 1, ]
+
+counts <- aggregate(settled ~ algo, data = both, FUN = sum)
+facet_names <- paste0(counts$algo, ": settled ", counts$settled, " of ", nrow(area), " nodes")
+names(facet_names) <- counts$algo
+
+fig5 <- ggplot(both, aes(x = col, y = row)) +
+  geom_tile(aes(fill = elev)) +
+  scale_fill_gradient(low = "#f4f3ef", high = "#9a978f", name = "elevation") +
+  geom_point(data = settled_cells, aes(color = algo), size = 0.6, alpha = 0.4) +
+  geom_path(data = path_cells, aes(color = algo), linewidth = 1) +
+  geom_point(data = landmark_cells, shape = 24, size = 3, fill = "white") +
+  geom_point(data = ends, shape = 21, size = 3, fill = "white") +
+  scale_color_manual(values = algo_colors, guide = "none") +
+  scale_y_reverse() +
+  coord_equal() +
+  facet_wrap(~ algo, labeller = as_labeller(facet_names)) +
+  labs(title = "One query on a 60 x 60 map",
+       subtitle = "Dots = settled nodes, line = route, triangles = landmarks, circles = start and goal",
+       x = NULL, y = NULL) +
+  theme_minimal() +
+  theme(axis.text = element_blank(), panel.grid = element_blank())
+fig5
+ggsave("results/gg_fig5_search_area.png", fig5, width = 9.6, height = 5, dpi = 200, bg = "white")
+```
