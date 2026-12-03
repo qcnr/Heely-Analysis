@@ -10,6 +10,8 @@ Needs Python 3.10 or newer. From the repo folder run:
 
     pip install -r requirements.txt
 
+Also needs an updated version of R with ggplot/tidyverse installed. 
+
 ## Tests
 
 From the repo folder run:
