@@ -1,16 +1,18 @@
 ---
 title: "Heely graphs"
 author: "Conor, Felicity, Oscar"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 
 ```{r setup, include = FALSE}
 #run from repo folder
-knitr::opts_knit$set(root.dir = "..")
+knitr::opts_knit$set(root.dir = "C:/Users/ochin/Downloads/Heely-Analysis-final/Heely-Analysis")
 knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 6.4, fig.height = 4)
 ```
 
-## Loading the data and helper functions
+#### Loading Data
 
 ```{r load}
 library(ggplot2)
@@ -31,7 +33,7 @@ summarize_by <- function(data, column, group) {
   data.frame(x = groups, q1 = q[1, ], med = q[2, ], q3 = q[3, ])
 }
 
-#both algorithms in one table, with an "algo" column
+#both algorithms in one table
 two_algos <- function(dij_col, alt_col) {
   d <- summarize_by(queries, dij_col, "V")
   a <- summarize_by(queries, alt_col, "V")
