@@ -20,13 +20,17 @@ You can also open tests/test_correctness.py in VS Code and press Run. There are 
 
 ## Making the results and figures
 
-From the repo folder run these in order:
+From the repo folder run this file:
 
     python heely/experiment.py
-    python heely/plot.py
-    python heely/visualize.py
 
-experiment.py writes the data (queries.csv, preprocessing.csv, k_sweep.csv), plot.py makes Figures 1, 2, 4, 5 and summary.txt (the numbers in Tables 1 and 2), and visualize.py makes Figure 3. Everything goes into /results.
+experiment.py writes the data (queries.csv, preprocessing.csv, k_sweep.csv). 
+
+Then open and run all, the rmd located in the main folder.
+
+    plot_ggplot.rmd
+
+This is where all of the visualizations were made in R. 
 
 ## Data
 
